@@ -1,17 +1,15 @@
-# Xray (VLESS: REALITY 8443 / WS 2001 / XHTTP 2002) — 已脱敏模板
+# Xray (VLESS: REALITY 8443 / XHTTP 2002) — 已脱敏模板
 services:
   xray:
-    # 使用官方镜像，确保支持 xhttp 协议
     image: teddysun/xray:latest
     container_name: xray
     restart: always
-    # 挂载刚才创建的配置文件
     volumes:
       - ./config.json:/etc/xray/config.json
-    # 映射端口到宿主机，以便 Caddy 能够通过 127.0.0.1 访问
     ports:
-      - "127.0.0.1:2001:2001"
+      # XHTTP 入站只供本机反代回源，不暴露公网
       - "127.0.0.1:2002:2002"
+      # REALITY 直连端口
       - "8443:8443"
     environment:
       - TZ=Asia/Shanghai
@@ -20,4 +18,3 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-
