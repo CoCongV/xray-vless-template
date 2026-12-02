@@ -1,16 +1,16 @@
-# Xray (VLESS: REALITY 8443 / XHTTP 2002) — 已脱敏模板
+# Xray (VLESS: REALITY 443 / XHTTP 127.0.0.1:2002) — 脱敏模板
+#
+# 用 host 网络的原因：REALITY 要直接占公网 443，且 XHTTP 入站要以
+# 127.0.0.1 被同机的前置反代（Caddy/Nginx）回源。bridge 模式下
+# 容器内的 127.0.0.1 打不到宿主，所以要 host 网络 + config.json 里写 listen。
 services:
   xray:
     image: teddysun/xray:latest
     container_name: xray
     restart: always
+    network_mode: "host"
     volumes:
       - ./config.json:/etc/xray/config.json
-    ports:
-      # XHTTP 入站只供本机反代回源，不暴露公网
-      - "127.0.0.1:2002:2002"
-      # REALITY 直连端口
-      - "8443:8443"
     environment:
       - TZ=Asia/Shanghai
     logging:

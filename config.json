@@ -5,7 +5,7 @@
   "inbounds": [
     {
       "tag": "vless-reality-in",
-      "port": 8443,
+      "port": 443,
       "listen": "0.0.0.0",
       "protocol": "vless",
       "settings": {
@@ -45,7 +45,7 @@
     {
       "tag": "vless-xhttp-in",
       "port": 2002,
-      "listen": "0.0.0.0",
+      "listen": "127.0.0.1",
       "protocol": "vless",
       "settings": {
         "clients": [

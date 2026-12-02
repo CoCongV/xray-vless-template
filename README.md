@@ -4,11 +4,62 @@
 
 | 入站 | 端口 | 传输 | 用途 |
 |---|---|---|---|
-| `vless-reality-in` | 8443 | VLESS + REALITY (tcp)，flow `xtls-rprx-vision` | **主用**，直连，无需域名/证书 |
-| `vless-xhttp-in` | 2002 | VLESS + XHTTP，path `/xh`，mode `auto` | **备用**，需前置反代（Caddy/Nginx）套 TLS |
+| `vless-reality-in` | **443** | VLESS + REALITY (tcp)，flow `xtls-rprx-vision` | **主用**，直连，无需域名/证书 |
+| `vless-xhttp-in` | 2002（仅 127.0.0.1） | VLESS + XHTTP，path `/xh`，mode `auto` | **备用**，需前置反代（Caddy/Nginx）套 TLS，通常经 CDN |
 
 > **为什么没有 WebSocket**：Xray 官方已把 WebSocket 传输标注为 DANGER，理由是 `ALPN = http/1.1`
 > 是显著的流量特征，明确建议迁移到 XHTTP。本模板直接不提供 WS。
+
+---
+
+## 0. 两条链路怎么走
+
+```
+【A 主用 —— REALITY 直连】
+客户端 --(地址=服务器IP, SNI=伪装域名)--> 服务器:443 / xray REALITY
+                                          +- 认证失败/非代理流量 -> 原样转发给 dest
+
+【B 备用 —— XHTTP 经 CDN】
+客户端 --> CDN 边缘(443) --> 回源 服务器:8443 --> Caddy/Nginx 终结 TLS
+                                                +- /xh* -> 127.0.0.1:2002 (明文) -> xray
+```
+
+**两条链路的客户端都走标准 443 端口**，符合正常 HTTPS 特征。
+
+### 为什么 REALITY 必须自己独占 443
+
+REALITY 的 `realitySettings.dest` 是**单值**，它同时决定两件事：
+
+1. REALITY 客户端握手时，xray 从 `dest` 拿证书回给客户端（客户端用 `publicKey` 校验）
+2. 非认证流量（CDN 回源、扫描器）被**原样转发**给 `dest`
+
+| `dest` 指向 | REALITY 客户端 | CDN 回源 |
+|---|---|---|
+| 真实大站（`www.microsoft.com:443`） | 正常，拿到该站证书 | 拿到该站证书 -> CDN 报 **526** |
+| 本地反代 | 本地没有该 SNI 的证书 -> 认证失败、客户端报 `tls: internal error` | 正常，拿到自己的证书 |
+
+**两者不可兼得。** 所以：
+
+- **有 CDN 回源需求** -> 让 CDN 回源到**反代自己的独立端口**（本模板用 8443），
+  REALITY 的 `dest` 保持指向真实大站，两者互不干扰。
+- **没有 CDN 回源需求** -> `dest` 才可以指向本地反代，此时可用 `xver: 1` 让 xray
+  给反代发 PROXY protocol 头来保留真实 IP。
+
+### CDN 回源端口怎么改（Cloudflare）
+
+CDN 默认用**访问端口**回源。要让它回源到反代的 8443，用 Origin Rules 改写目标端口
+（免费套餐即可用）：
+
+```
+Rules -> Overview -> Create rule -> Origin Rule
+  匹配:  Hostname equals <CDN 接入域名>
+  动作:  Destination port -> Rewrite to -> 8443
+```
+
+改完客户端配置不用动，仍是 `<域名>:443`。
+
+> **不要把 CDN 接入域名写进 `serverNames`。** 它是给 `dest` 用的白名单，
+> 写进去会让回源流量被当代理流量处理，整条链路断。
 
 本仓库**不含任何真实凭证**，`config.json` 里全是占位符，直接跑连不上，必须先填。
 
@@ -51,13 +102,23 @@ docker compose restart xray
 
 `-test` 通过再重启，否则容器起不来，所有走这台机器的流量当场断。
 
+> **填完占位符之前 `-test` 必然失败**，报 `invalid "privateKey": PUT_YOUR_REALITY_PRIVATE_KEY_HERE`。
+> 这是正常的——占位符不是合法的密钥。填好真实的 `privateKey` / UUID 之后才会通过。
+
 ---
 
 ## 3. 端口与防火墙
 
-- `8443` 是 REALITY 直连端口，必须**公网可达**。
-- `2002` 在 compose 里只绑了 `127.0.0.1`，是给前置反代回源用的，**不要直接暴露公网**
+- `443` 是 REALITY 直连端口，必须**公网可达**。
+- `2002` 只监听 `127.0.0.1`（`config.json` 里的 `listen` 已写死；compose 用的是 host 网络，
+  没有 ports 映射这一层保护），是给前置反代回源用的，**不要直接暴露公网**
   （XHTTP 入站是明文无 TLS，裸奔等于自杀）。
+- `8443` 由前置反代监听，**仅供 CDN 回源**。
+
+> **切到 host 网络前必须先收紧 `listen`。** bridge 模式下 compose 的
+> `ports: "127.0.0.1:2002:2002"` 是唯一的公网隔离；改 host 后这层直接消失，
+> `config.json` 里写 `"listen": "0.0.0.0"` 就等于把明文协议端口裸奔到公网。
+> 迁移后必须验：`timeout 5 bash -c 'echo > /dev/tcp/<公网IP>/2002'` 应当失败。
 - 云厂商安全组 + 本机防火墙两处都要放行对应端口。
 
 ---
